@@ -37,7 +37,8 @@ with st.sidebar:
     st.header("Sensor")
     sensor_range = st.slider("Range (m)", 1.0, 8.0, 4.0, step=0.5)
     half_angle = st.slider("Half angle (°)", 15, 90, 60, step=5)
-    sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1)
+    sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1,
+                         help="Used in the 3D view only. The coverage calculation doesn't use it yet.")
     ceiling = st.slider("Ceiling height (m)", 2.0, 4.0, 2.4, step=0.1)
     st.header("Where can sensors go?")
     st.caption("Top = the wall at the top of the map (y = 0), seen from above.")
@@ -126,6 +127,8 @@ H = k2.number_input("Depth (m)", 0.5, 100.0, float(room["depth_m"]), step=0.05,
 area_cols = ["name", "x1", "y1", "x2", "y2", "height"]
 wall_cols = ["label", "x1", "y1", "x2", "y2"]
 st.markdown("**Furniture and closed rooms** (not floor)")
+st.caption("Furniture removes floor squares but doesn't block the sensor's view. "
+           "If it's tall (like a wardrobe), also add its front as a wall.")
 areas_df = st.data_editor(pd.DataFrame(room.get("areas", []), columns=area_cols),
                           num_rows="dynamic", key=f"ag_areas_{st.session_state.get('room_version', 0)}")
 st.markdown("**Walls that block the sensor** (type in the empty bottom row to add one)")
@@ -185,7 +188,7 @@ st.markdown("**All best trade-offs (Pareto front)**")
 st.dataframe(pd.DataFrame([{"Sensors": r["radars"], "Floor covered (%)": round(r["coverage"], 1)}
                            for r in p["results"]]), hide_index=True)
 
-tab2d, tab3d = st.tabs(["2D map", "3D sun rays"])
+tab2d, tab3d = st.tabs(["2D map", "3D view (illustration)"])
 fig2d = plot_2d(p["W"], p["H"], p["areas"], p["walls"], p["spots"], p["floor"], p["cover"],
                 p["best"]["chosen"])
 fig3d = plot_3d(p["W"], p["H"], p["areas"], p["walls"], p["spots"], p["best"]["chosen"],

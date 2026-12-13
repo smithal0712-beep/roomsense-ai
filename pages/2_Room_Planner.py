@@ -15,7 +15,8 @@ with st.sidebar:
     st.header("Radar")
     sensor_range = st.slider("Range (m)", 1.0, 8.0, 4.0, step=0.5)
     half_angle = st.slider("Half angle (°)", 15, 90, 60, step=5)
-    sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1)
+    sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1,
+                         help="Used in the 3D view only. The coverage calculation doesn't use it yet.")
     ceiling = st.slider("Ceiling height (m)", 2.0, 4.0, 2.4, step=0.1)
     gens = st.slider("Generations", 20, 300, 100, step=10)
 
@@ -47,6 +48,8 @@ st.caption("Metres from the top-left corner: x goes right, y goes down. Edit any
 c1, c2 = st.columns(2)
 with c1:
     st.markdown("**Furniture and closed rooms** (not floor)")
+    st.caption("Furniture removes floor squares but doesn't block the sensor's view. "
+               "If it's tall (like a wardrobe), also add its front as a wall.")
     areas_df = st.data_editor(default_areas, num_rows="dynamic", key="areas")
     st.markdown("**Walls that block the radar**")
     walls_df = st.data_editor(default_walls, num_rows="dynamic", key="walls")
@@ -100,7 +103,7 @@ m3.metric("Floor squares", len(p["floor"]))
 
 # ---------- 3. Pictures ----------
 st.subheader("3. Where to put the radars")
-tab2d, tab3d = st.tabs(["2D map", "3D sun rays"])
+tab2d, tab3d = st.tabs(["2D map", "3D view (illustration)"])
 fig2d = plot_2d(p["W"], p["H"], p["areas"], p["walls"], p["spots"], p["floor"], p["cover"], chosen)
 fig3d = plot_3d(p["W"], p["H"], p["areas"], p["walls"], p["spots"], chosen,
                 p["sensor_range"], p["half_angle"], p["ceiling"], p["sensor_z"])
