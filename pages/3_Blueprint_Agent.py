@@ -6,6 +6,8 @@ import streamlit as st
 from blueprint_agent import (make_agent, read_blueprint, update_room, auto_candidates,
                              explain_layout)
 from room_model import make_floor, build_cover, optimize, plot_2d, plot_3d
+from roomsense_core.coverage import build_cover_3d
+from roomsense_core.validate import check_room, scale_room
 
 st.set_page_config(page_title="Blueprint Agent · RoomSense AI", page_icon="🤖", layout="wide")
 st.title("🤖 Blueprint Agent")
@@ -38,7 +40,7 @@ with st.sidebar:
     sensor_range = st.slider("Range (m)", 1.0, 8.0, 4.0, step=0.5)
     half_angle = st.slider("Half angle (°)", 15, 90, 60, step=5)
     sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1,
-                         help="Used in the 3D view only. The coverage calculation doesn't use it yet.")
+                         help="Used by the 3D model and the 3D view. The 2D model ignores it.")
     ceiling = st.slider("Ceiling height (m)", 2.0, 4.0, 2.4, step=0.1)
     st.header("Where can sensors go?")
     st.caption("Top = the wall at the top of the map (y = 0), seen from above.")
@@ -49,6 +51,13 @@ with st.sidebar:
     st.header("Optimizer")
     target = st.slider("Coverage goal (%)", 50, 100, 95)
     gens = st.slider("Generations", 50, 300, 150, step=10)
+    st.header("Coverage model")
+    model = st.radio("How to calculate what a sensor sees",
+                     ["3D: heights count (new)", "2D: walls only (old)"], index=0,
+                     help="3D uses the mounting height, the person's height and furniture heights. "
+                          "2D is the original model, kept for comparison.")
+    person_h = st.slider("Person height to detect (m)", 0.3, 1.8, 1.0, step=0.1,
+                         help="1.0 = standing (chest), 0.7 = sitting, 0.5 = lying in bed.")
 
 # ---------- Step 1: upload and let the agent read it ----------
 st.subheader("1. Upload the floor plan")
@@ -77,6 +86,8 @@ room = st.session_state.room
 
 # ---------- Step 2: what the agent found ----------
 st.subheader("2. What the agent found")
+for w in room.get("warnings", []):
+    st.warning(w)
 c1, c2 = st.columns(2)
 with c1:
     st.markdown("**👍 Pros for sensor placement**")
@@ -127,13 +138,38 @@ H = k2.number_input("Depth (m)", 0.5, 100.0, float(room["depth_m"]), step=0.05,
 area_cols = ["name", "x1", "y1", "x2", "y2", "height"]
 wall_cols = ["label", "x1", "y1", "x2", "y2"]
 st.markdown("**Furniture and closed rooms** (not floor)")
-st.caption("Furniture removes floor squares but doesn't block the sensor's view. "
-           "If it's tall (like a wardrobe), also add its front as a wall.")
+st.caption("3D model: furniture blocks the view only if the line from sensor to person passes "
+           "below its top. 2D model: furniture doesn't block (draw tall furniture as walls).")
 areas_df = st.data_editor(pd.DataFrame(room.get("areas", []), columns=area_cols),
                           num_rows="dynamic", key=f"ag_areas_{st.session_state.get('room_version', 0)}")
 st.markdown("**Walls that block the sensor** (type in the empty bottom row to add one)")
 walls_df = st.data_editor(pd.DataFrame(room.get("walls", []), columns=wall_cols),
                           num_rows="dynamic", key=f"ag_walls_{st.session_state.get('room_version', 0)}")
+
+# ---------- Are the numbers sensible? ----------
+problems = check_room(W, H, areas_df.dropna().to_dict("records"), walls_df.dropna().to_dict("records"))
+for problem in problems:
+    st.warning(problem)
+if not problems:
+    st.success("The numbers look consistent (nothing outside the room, no upside-down boxes).")
+
+# ---------- Scale check: one tape measurement makes the whole plan real ----------
+with st.expander("📏 Scale check: make the sizes real"):
+    st.caption("The AI guesses sizes from the picture. Measure ONE length in the real room "
+               "(the full width is easiest) and the whole plan is scaled to match. "
+               "Heights stay the same.")
+    real_w = st.number_input("Real width, measured with a tape (m)", 0.5, 100.0, float(W),
+                             step=0.01, key=f"ag_real_w_{st.session_state.get('room_version', 0)}")
+    factor = real_w / W
+    st.caption(f"Every floor length will be multiplied by **{factor:.3f}**.")
+    if st.button("Scale the plan", disabled=abs(factor - 1) < 1e-6):
+        current = {**room, "width_m": W, "depth_m": H,
+                   "areas": areas_df.dropna().to_dict("records"),
+                   "walls": walls_df.dropna().to_dict("records")}
+        st.session_state.room = scale_room(current, factor)
+        st.session_state.room_version = st.session_state.get("room_version", 0) + 1
+        st.session_state.pop("plan", None)
+        st.rerun()
 
 # ---------- Step 4: automatic sensor spots + NSGA-II ----------
 st.subheader("4. Place sensors and optimize")
@@ -151,14 +187,18 @@ if st.button("📍 Place sensors and run NSGA-II", type="primary"):
         st.stop()
     with st.spinner(f"Trying combinations of {len(spots)} possible spots..."):
         floor = make_floor(W, H, areas)
-        cover = build_cover(floor, walls, spots, sensor_range, half_angle, ceiling)
+        if model.startswith("3D"):
+            cover = build_cover_3d(floor, walls, spots, sensor_range, half_angle, ceiling,
+                                   person_h, sensor_z, areas)
+        else:
+            cover = build_cover(floor, walls, spots, sensor_range, half_angle, ceiling, person_h)
         results = optimize(cover, generations=gens, pop_size=80)
     if not results:
         st.error("No sensor spot can see any floor. Check the numbers above.")
         st.stop()
     best = next((r for r in results if r["coverage"] >= target), results[-1])
     summary = {"possible_spots": len(spots), "chosen_sensors": best["radars"],
-               "coverage_percent": round(best["coverage"], 1), "floor_squares": len(floor),
+               "coverage_percent": round(best["coverage"], 1), "floor_squares": len(floor), "coverage_model": model, "person_height_m": person_h,
                "chosen_positions": [{"x": spots[i]["x"], "y": spots[i]["y"], "mount": spots[i]["kind"]}
                                     for i in best["chosen"]],
                "pareto": [{"sensors": r["radars"], "coverage": round(r["coverage"], 1)} for r in results]}

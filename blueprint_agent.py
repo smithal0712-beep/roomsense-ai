@@ -79,8 +79,21 @@ def _clean_room(data):
     for key in ["areas", "walls", "doors", "windows", "outlets", "pros", "cons",
                 "questions", "assumptions"]:
         data.setdefault(key, [])
-    data["width_m"] = float(data.get("width_m") or 5)
-    data["depth_m"] = float(data.get("depth_m") or 4)
+    # Never guess the room size silently: use a placeholder so the page still works,
+    # but tell the user clearly that it must be checked.
+    warnings = [w for w in data.get("warnings", []) if "placeholder" not in w]
+    for key, word, placeholder in (("width_m", "width", 5.0), ("depth_m", "depth", 4.0)):
+        try:
+            value = float(data.get(key))
+        except (TypeError, ValueError):
+            value = 0.0
+        if value > 0:
+            data[key] = value
+        else:
+            data[key] = placeholder
+            warnings.append(f"The AI couldn't read the room's {word}. {placeholder:g} m is only a "
+                            "placeholder: please enter the real value in step 3.")
+    data["warnings"] = warnings
     return data
 
 SEGMENT = {"type": "object", "properties": {
@@ -153,7 +166,7 @@ def read_blueprint(agent, image_bytes, media_type, notes=""):
 
 def update_room(agent, image_bytes, media_type, room, message):
     """Chat: the user corrects or adds something, the AI returns the updated room + a reply."""
-    current = {k: v for k, v in room.items() if k != "reply"}
+    current = {k: v for k, v in room.items() if k not in ("reply", "warnings")}
     text = (
         "Here is the room as you read it before:\n" + json.dumps(current) + "\n\n"
         "The user says: " + message + "\n\n"
