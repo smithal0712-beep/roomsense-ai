@@ -6,6 +6,7 @@ import streamlit as st
 from blueprint_agent import (make_agent, read_blueprint, update_room, auto_candidates,
                              explain_layout)
 from room_model import make_floor, build_cover, optimize, plot_2d, plot_3d
+from roomsense_core.validate import check_room, scale_room
 
 st.set_page_config(page_title="Blueprint Agent · RoomSense AI", page_icon="🤖", layout="wide")
 st.title("🤖 Blueprint Agent")
@@ -77,6 +78,8 @@ room = st.session_state.room
 
 # ---------- Step 2: what the agent found ----------
 st.subheader("2. What the agent found")
+for w in room.get("warnings", []):
+    st.warning(w)
 c1, c2 = st.columns(2)
 with c1:
     st.markdown("**👍 Pros for sensor placement**")
@@ -134,6 +137,31 @@ areas_df = st.data_editor(pd.DataFrame(room.get("areas", []), columns=area_cols)
 st.markdown("**Walls that block the sensor** (type in the empty bottom row to add one)")
 walls_df = st.data_editor(pd.DataFrame(room.get("walls", []), columns=wall_cols),
                           num_rows="dynamic", key=f"ag_walls_{st.session_state.get('room_version', 0)}")
+
+# ---------- Are the numbers sensible? ----------
+problems = check_room(W, H, areas_df.dropna().to_dict("records"), walls_df.dropna().to_dict("records"))
+for problem in problems:
+    st.warning(problem)
+if not problems:
+    st.success("The numbers look consistent (nothing outside the room, no upside-down boxes).")
+
+# ---------- Scale check: one tape measurement makes the whole plan real ----------
+with st.expander("📏 Scale check: make the sizes real"):
+    st.caption("The AI guesses sizes from the picture. Measure ONE length in the real room "
+               "(the full width is easiest) and the whole plan is scaled to match. "
+               "Heights stay the same.")
+    real_w = st.number_input("Real width, measured with a tape (m)", 0.5, 100.0, float(W),
+                             step=0.01, key=f"ag_real_w_{st.session_state.get('room_version', 0)}")
+    factor = real_w / W
+    st.caption(f"Every floor length will be multiplied by **{factor:.3f}**.")
+    if st.button("Scale the plan", disabled=abs(factor - 1) < 1e-6):
+        current = {**room, "width_m": W, "depth_m": H,
+                   "areas": areas_df.dropna().to_dict("records"),
+                   "walls": walls_df.dropna().to_dict("records")}
+        st.session_state.room = scale_room(current, factor)
+        st.session_state.room_version = st.session_state.get("room_version", 0) + 1
+        st.session_state.pop("plan", None)
+        st.rerun()
 
 # ---------- Step 4: automatic sensor spots + NSGA-II ----------
 st.subheader("4. Place sensors and optimize")
