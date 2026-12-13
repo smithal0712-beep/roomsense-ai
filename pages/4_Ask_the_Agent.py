@@ -40,7 +40,7 @@ if "building" not in st.session_state:
 if "messages" not in st.session_state:
     st.session_state.messages = []
 building = st.session_state.building
-building_tools.BUILDING = building
+building_tools.use(building)          # the agent's tools now work on THIS user's building
 
 
 FAST_MODELS = {"Fastest (Gemini 3.5 Flash-Lite)": "gemini-3.5-flash-lite",
