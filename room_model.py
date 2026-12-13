@@ -7,63 +7,13 @@ Turns a room description (size, furniture, walls, possible radar spots) into
 """
 import numpy as np
 import plotly.graph_objects as go
-from optimizer import line_of_sight, nsga2
+
+# The engine (floor, coverage, NSGA-II) lives in roomsense_core; this file draws the results.
+from roomsense_core.geometry import make_floor
+from roomsense_core.coverage import build_cover
+from roomsense_core.nsga2 import optimize
 
 RAY_COLORS = ["gold", "orange", "tomato", "hotpink", "violet", "deepskyblue"]
-
-
-# ---------- 1. Floor squares ----------
-def make_floor(W, H, areas, cell=0.5):
-    """Centre of every floor square that is NOT under furniture or a closed room."""
-    xs = np.arange(cell / 2, W, cell)
-    ys = np.arange(cell / 2, H, cell)
-    gx, gy = np.meshgrid(xs, ys)
-    cells = np.column_stack([gx.ravel(), gy.ravel()])
-    keep = [not any(a["x1"] <= x <= a["x2"] and a["y1"] <= y <= a["y2"] for a in areas)
-            for x, y in cells]
-    return cells[np.array(keep, dtype=bool)]
-
-
-# ---------- 2. What can each radar see? ----------
-def build_cover(floor, walls, spots, sensor_range=4.0, half_angle=60,
-                ceiling=2.4, person_height=1.0):
-    """cover[i, j] = True if sensor spot i can see floor square j.
-
-    Wall sensors look sideways in a cone (fx, fy = direction).
-    Ceiling sensors (kind = "ceiling") look straight down and see a circle on the floor.
-    """
-    points = np.array([[s["x"], s["y"]] for s in spots], dtype=float)
-    vec = floor[None, :, :] - points[:, None, :]
-    dist = np.linalg.norm(vec, axis=2)
-    cover = np.zeros((len(spots), len(floor)), dtype=bool)
-    for i, s in enumerate(spots):
-        if s.get("kind") == "ceiling":
-            drop = max(ceiling - person_height, 0.1)          # ceiling down to a person's chest
-            radius = min(drop * np.tan(np.radians(half_angle)),
-                         np.sqrt(max(sensor_range ** 2 - drop ** 2, 0)))
-            cover[i] = dist[i] <= radius
-        else:
-            f = np.array([s["fx"], s["fy"]], dtype=float)
-            f = f / max(np.linalg.norm(f), 1e-9)
-            cos_angle = (vec[i] @ f) / np.maximum(dist[i], 1e-9)
-            cover[i] = (dist[i] <= sensor_range) & (cos_angle >= np.cos(np.radians(half_angle)))
-    wall_array = np.array([[w["x1"], w["y1"], w["x2"], w["y2"]] for w in walls], dtype=float)
-    if len(wall_array):
-        cover &= line_of_sight(points, floor, wall_array)      # walls go up to the ceiling
-    return cover
-
-
-# ---------- 3. NSGA-II ----------
-def optimize(cover, generations=100, pop_size=40):
-    """Returns the Pareto front: one row per layout, sorted by number of radars."""
-    layouts, scores = nsga2(cover, pop_size=pop_size, generations=generations)
-    results = []
-    for layout, f in zip(layouts, scores):
-        if f[0] == 0:
-            continue
-        results.append({"radars": int(f[0]), "coverage": float(-f[1] * 100),
-                        "chosen": np.where(layout)[0].tolist()})
-    return results
 
 
 # ---------- 4. 2D map ----------
