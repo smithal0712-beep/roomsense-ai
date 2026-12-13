@@ -1,6 +1,7 @@
 import pandas as pd
 import streamlit as st
 from room_model import make_floor, build_cover, optimize, plot_2d, plot_3d
+from roomsense_core.coverage import build_cover_3d
 
 st.set_page_config(page_title="Room Planner · RoomSense AI", page_icon="🏠", layout="wide")
 st.title("🏠 Room Planner")
@@ -16,9 +17,16 @@ with st.sidebar:
     sensor_range = st.slider("Range (m)", 1.0, 8.0, 4.0, step=0.5)
     half_angle = st.slider("Half angle (°)", 15, 90, 60, step=5)
     sensor_z = st.slider("Mounting height (m)", 0.3, 2.4, 1.2, step=0.1,
-                         help="Used in the 3D view only. The coverage calculation doesn't use it yet.")
+                         help="Used by the 3D model and the 3D view. The 2D model ignores it.")
     ceiling = st.slider("Ceiling height (m)", 2.0, 4.0, 2.4, step=0.1)
     gens = st.slider("Generations", 20, 300, 100, step=10)
+    st.header("Coverage model")
+    model = st.radio("How to calculate what a sensor sees",
+                     ["3D: heights count (new)", "2D: walls only (old)"], index=0,
+                     help="3D uses the mounting height, the person's height and furniture heights. "
+                          "2D is the original model, kept for comparison.")
+    person_h = st.slider("Person height to detect (m)", 0.3, 1.8, 1.0, step=0.1,
+                         help="1.0 = standing (chest), 0.7 = sitting, 0.5 = lying in bed.")
 
 # ---------- Room description tables (example: Smithal's apartment) ----------
 default_areas = pd.DataFrame([
@@ -48,8 +56,8 @@ st.caption("Metres from the top-left corner: x goes right, y goes down. Edit any
 c1, c2 = st.columns(2)
 with c1:
     st.markdown("**Furniture and closed rooms** (not floor)")
-    st.caption("Furniture removes floor squares but doesn't block the sensor's view. "
-               "If it's tall (like a wardrobe), also add its front as a wall.")
+    st.caption("3D model: furniture blocks the view only if the line from sensor to person passes "
+               "below its top. 2D model: furniture doesn't block (draw tall furniture as walls).")
     areas_df = st.data_editor(default_areas, num_rows="dynamic", key="areas")
     st.markdown("**Walls that block the radar**")
     walls_df = st.data_editor(default_walls, num_rows="dynamic", key="walls")
@@ -68,7 +76,11 @@ if st.button("▶ Run NSGA-II", type="primary"):
         st.stop()
     with st.spinner("Finding the best radar positions..."):
         floor = make_floor(W, H, areas, cell)
-        cover = build_cover(floor, walls, spots, sensor_range, half_angle)
+        if model.startswith("3D"):
+            cover = build_cover_3d(floor, walls, spots, sensor_range, half_angle, ceiling,
+                                   person_h, sensor_z, areas)
+        else:
+            cover = build_cover(floor, walls, spots, sensor_range, half_angle, ceiling, person_h)
         results = optimize(cover, generations=gens)
     st.session_state.planner = dict(W=W, H=H, areas=areas, walls=walls, spots=spots, floor=floor,
                                     cover=cover, results=results, sensor_range=sensor_range,
@@ -113,4 +125,4 @@ with tab2d:
 with tab3d:
     st.plotly_chart(fig3d, key="plan3d")
     st.download_button("Download 3D view (HTML)", fig3d.to_html(), "room_rays_3d.html", "text/html")
-st.caption("Model: cone-shaped radar view, straight walls block it. A prediction, so check it with a walk test.")
+st.caption("Predicted coverage from a model (cone-shaped view, walls block it; in 3D, furniture heights too). It is a prediction, so check it with a walk test.")
